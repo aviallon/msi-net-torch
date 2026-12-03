@@ -55,6 +55,26 @@ If no checkpoint is available from prior training, it will automatically downloa
 
 The `PATH` argument points to the folder where the test data is stored but can also denote a single image file directly. As for network training, the `device` value can be changed to CPU in the configurations file. This ensures that the model optimized for CPU will be utilized and hence improves the inference speed. All results are finally stored in the folder `results/images/` with the original image dimensions.
 
+## Quick start (uv)
+
+Inference runs on **PyTorch** and needs neither TensorFlow nor Python 3.6. [`uv`](https://docs.astral.sh/uv/) resolves the environment and fetches a matching interpreter by itself:
+
+```
+uv run predict.py INPUT_IMAGE OUTPUT_IMAGE
+uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --dataset mit1003
+uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --device cpu --weights weights/msinet_salicon_cpu.pth
+```
+
+The result is written at the original image dimensions as an 8-bit grayscale map. On the first run, `tools/convert_weights.py` downloads the published frozen graph and converts it to `weights/msinet_<dataset>_cpu.pth`; that conversion is the only step that needs TensorFlow, which uv pulls into a throw-away environment (declared inline in the script, PEP 723). Afterwards the cached checkpoint is reused and nothing but numpy, pillow and torch is installed. Only the `_cpu` graphs are supported: the `_gpu` graphs cannot be executed by an installable TensorFlow here, so they could never be verified.
+
+The conversion verifies itself: it runs the original frozen graph and the PyTorch module on the same inputs and refuses to write the checkpoint if they differ by more than `1e-4`. To re-run that proof at any time:
+
+```
+uv run tools/convert_weights.py --dataset salicon
+```
+
+The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `loss.py`, `utils.py`, `config.py`, and the `train` phase) is kept **unchanged** and still requires TensorFlow 1.13 and Python 3.6 as described above. `predict.py` is the modern inference path: it mirrors the preprocessing and postprocessing of `data.py` exactly and produces the same saliency maps as `python main.py test`, only in PyTorch.
+
 ## Hub Version
 
 [![](https://img.shields.io/badge/tensorflow-v2.15.0-orange.svg?style=flat-square)](https://www.tensorflow.org/)

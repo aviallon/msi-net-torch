@@ -1,0 +1,19 @@
+[project]
+name = "msinet"
+version = "0.1.0"
+description = "MSI-Net saliency model (PyTorch inference port of the original TF1 code)"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = ["numpy", "pillow", "torch"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[tool.uv]
+# Inference scripts only: nothing to build or install from this repository.
+package = false
