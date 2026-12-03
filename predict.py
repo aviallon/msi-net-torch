@@ -18,6 +18,8 @@ import os
 import shutil
 import subprocess
 import sys
+import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +33,16 @@ sys.path.insert(0, str(ROOT))
 import config  # noqa: E402  (dataset dimensions: the original single source of truth)
 from msinet_torch import MSINet  # noqa: E402
 
+# (in_size, out_size, dtype) -> interpolation matrix, built once per process.
+_AREA_WEIGHTS_CACHE: dict[tuple[int, int, torch.dtype], torch.Tensor] = {}
+
+# What each accelerator was measured at on a 16-core Zen 3 (benchmark/probe/RESULTS.md).
+ACCELERATORS = {
+    "torch.compile(backend=inductor)": "measured 1.66x, max|Δ| 1 gray level",
+    "torch.jit.trace + freeze": "measured 1.07x, bit-identical",
+    "eager fp32": "the default path",
+}
+
 
 def _area_weights(in_size: int, out_size: int, dtype: torch.dtype) -> torch.Tensor:
     """TF1 ``resize_area(align_corners=True)`` as a weight matrix.
@@ -40,11 +52,20 @@ def _area_weights(in_size: int, out_size: int, dtype: torch.dtype) -> torch.Tens
     ``F.interpolate(mode="area")`` uses ``in/out`` (TF's align_corners=False).
     The two differ by up to 126 gray levels at edges, so the matrices are built
     explicitly rather than trusting a torch mode to mean the same thing.
+
+    The matrices depend only on the two sizes and the dtype, and every stimulus
+    of one run asks for the same target sizes, so they are built once per process
+    and shared afterwards: the double python loop is 4.6 ms per image otherwise.
+    Callers only read the returned tensor.
     """
     if out_size > in_size:
         # The span formula only describes a shrink: enlarging it would leave input
         # rows unpicked and silently paint a black line into the output.
         raise ValueError(f"_area_weights cannot enlarge {in_size} -> {out_size}")
+    key = (in_size, out_size, dtype)
+    cached = _AREA_WEIGHTS_CACHE.get(key)
+    if cached is not None:
+        return cached
     span = (in_size - 1) / (out_size - 1) if out_size > 1 else float(in_size)
     weights = torch.zeros(out_size, in_size, dtype=dtype)
     for i in range(out_size):
@@ -52,6 +73,7 @@ def _area_weights(in_size: int, out_size: int, dtype: torch.dtype) -> torch.Tens
         hi = min((i + 1) * span, float(in_size))
         for j in range(int(np.floor(lo)), min(int(np.ceil(hi)), in_size)):
             weights[i, j] = (min(hi, j + 1) - max(lo, j)) / (hi - lo)
+    _AREA_WEIGHTS_CACHE[key] = weights
     return weights
 
 
@@ -227,6 +249,100 @@ def select_device(name: str) -> torch.device:
     return torch.device(name)
 
 
+def set_threads(threads: int | None) -> None:
+    """``--threads``: torch's own default is left alone unless the user names a count."""
+    if threads is None:
+        return
+    if threads < 1:
+        raise SystemExit(f"error: --threads must be at least 1, got {threads}")
+    torch.set_num_threads(threads)
+    print(f">> torch intra-op threads: {torch.get_num_threads()}", flush=True)
+
+
+def one_line(exc: BaseException, limit: int = 240) -> str:
+    """One readable line: the innermost cause, which is where the failure really sits.
+
+    An inductor failure is a multi-page stack whose own message is Dynamo
+    boilerplate wrapped around the one thing that matters (``No such file or
+    directory: 'openssl'``). The chain is walked to that cause, and both types are
+    named when they differ.
+    """
+    root, seen = exc, {id(exc)}
+    for _ in range(16):
+        nxt = root.__cause__ or root.__context__
+        if nxt is None or id(nxt) in seen:
+            break
+        seen.add(id(nxt))
+        root = nxt
+    text = " ".join(str(root).split())
+    if len(text) > limit:
+        text = text[: limit - 1] + "…"
+    innermost = f"{type(root).__name__}: {text or 'no message'}"
+    return innermost if root is exc else f"{type(exc).__name__} <- {innermost}"
+
+
+def trace_and_freeze(model: torch.nn.Module, example: torch.Tensor) -> torch.jit.ScriptModule:
+    """``torch.jit.trace`` + ``freeze``: the fallback when inductor cannot build.
+
+    A measured lever of its own (1.074x on this model, bit-identical to the fp32
+    eager map), not a consolation prize.
+
+    Tracing records the shapes it is handed, and this model unpacks ``x.shape``, so the
+    traced graph is specialised to the example batch's shape and is only valid for
+    that shape. The CLI traces on the very batch it then runs, once, and never reuses
+    the graph at another size: that is what makes the fallback sound here, and what
+    would make it wrong in a loop over mixed input sizes.
+    """
+    with torch.inference_mode():
+        # torch.jit is deprecated in favour of torch.compile in this torch, and this
+        # path exists precisely because torch.compile is unavailable: its warning
+        # would only tell the user to do what they already tried.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            traced = torch.jit.trace(model, example, strict=False)
+            return torch.jit.freeze(traced.eval())
+
+
+def infer(model: torch.nn.Module, batch: torch.Tensor, compile_mode: str) -> torch.Tensor:
+    """One forward pass, with ``--compile`` applied as far as this host allows.
+
+    Each candidate is built and called on the real batch exactly once, so a
+    fallback costs no extra inference. ``none`` (the default) has a single
+    candidate: the fp32 eager call this CLI has always made, unchanged.
+    """
+    candidates: list[tuple[str, Callable[[], torch.nn.Module]]] = []
+    if compile_mode == "inductor":
+        # Measured on this model: inductor 1.66x with max|Δ| 1 gray level, the traced
+        # and frozen graph 1.07x and bit-identical.
+        candidates.append(("torch.compile(backend=inductor)", lambda: torch.compile(model, backend="inductor")))
+        candidates.append(("torch.jit.trace + freeze", lambda: trace_and_freeze(model, batch)))
+    candidates.append(("eager fp32", lambda: model))
+
+    def report(message: str) -> None:
+        if compile_mode != "none":
+            print(message, flush=True)
+
+    for index, (label, build) in enumerate(candidates):
+        try:
+            ready = build()
+            with torch.inference_mode():
+                maps = ready(batch)
+        except Exception as exc:  # noqa: BLE001 - a toolchain failure is the case this handles
+            if index + 1 == len(candidates):
+                raise
+            report(f">> {label} is not usable on this machine ({one_line(exc)})")
+            if label == "torch.compile(backend=inductor)":
+                report(">> inductor needs a wrapped C++ compiler and the openssl CLI: on NixOS, "
+                       "nix shell nixpkgs#gcc nixpkgs#openssl -c uv run predict.py ...")
+                report(f">> falling back to {candidates[index + 1][0]}")
+            else:
+                report(">> continuing eagerly instead: same map, the default fp32 speed")
+            continue
+        report(f">> accelerator: {label} ({ACCELERATORS[label]})")
+        return maps
+    raise AssertionError("unreachable: the eager candidate does not fall back")
+
+
 def main() -> None:
     datasets = sorted(key[len("image_size_"):] for key in config.DIMS)
 
@@ -242,10 +358,21 @@ def main() -> None:
     parser.add_argument("--weights", type=Path, default=None,
                         help="checkpoint to use (default: weights/msinet_<dataset>_cpu.pth)")
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
+    parser.add_argument("--threads", type=int, default=None, metavar="N",
+                        help="torch intra-op threads; on a 16-core Zen 3 this model is 1.24x faster "
+                             "at 8 than at 16 (298 vs 370 ms per image), and 1.04x faster at 8 with "
+                             "--compile on; 16 is right for TranSalNet, and 32 loses everywhere "
+                             "(0.63-0.72x). Default: torch's own choice")
+    parser.add_argument("--compile", dest="compile_mode", default="none", choices=["none", "inductor"],
+                        help="compile the model with torch.compile(backend='inductor'), 1.66x here; "
+                             "it builds on the first image, so that image costs 10.2 s at the command "
+                             "line instead of 1.4 s (3.6 s once the kernel cache is warm), and it "
+                             "pays off from ~12 images up. Default: none (plain fp32 eager, unchanged)")
     args = parser.parse_args()
 
     validate_input(args.input)
     validate_output(args.output)
+    set_threads(args.threads)
 
     device = select_device(args.device)
     weights = checkpoint_path(args)
@@ -265,9 +392,8 @@ def main() -> None:
     image = pad_image(image, target_size, 126.0)
 
     batch = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0).to(device)
-    with torch.inference_mode():
-        maps = model(batch)
-        saliency = maps[0, 0].numpy().copy()  # data.py keeps the saliency map in float32
+    maps = infer(model, batch, args.compile_mode)
+    saliency = maps[0, 0].numpy().copy()  # data.py keeps the saliency map in float32
 
     # postprocess_saliency_map: overfull resize, centre crop, round, 8-bit grayscale.
     saliency *= np.float32(255.0)

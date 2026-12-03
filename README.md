@@ -75,6 +75,31 @@ uv run tools/convert_weights.py --dataset salicon
 
 The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `loss.py`, `utils.py`, `config.py`, and the `train` phase) is kept **unchanged** and still requires TensorFlow 1.13 and Python 3.6 as described above. `predict.py` is the modern inference path: it mirrors the preprocessing and postprocessing of `data.py` and produces the same saliency maps as `python main.py test` with the **cpu** model. Running both pipelines on the same image gives maps that differ only through the JPEG decoder (PIL here, TensorFlow's own decoder there) and by ±1 gray level where TensorFlow's quantised bicubic weight table rounds differently. Writing the output as `.png` is byte-lossless; a `.jpg` output additionally goes through the JPEG encoder and is not.
 
+### Faster on CPU
+
+`predict.py` runs eager fp32 by default, unchanged. Two flags speed it up, both off by default, and both were measured on 40 MIT1003 stimuli against the fp32 map and against MIT1003 ground truth rather than assumed.
+
+| lever | per image | paired fp32 baseline | speedup | max\|Δ\| vs fp32 | metric deltas (CC, SIM, AUC-Judd, NSS) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `--compile inductor` (`torch.compile`, oneDNN kernels) | 186.9 ms | 310.9 ms | **1.66×** | 1 gray level | 0.0000 |
+| `--threads 8` (torch's default here is 16) | 297.9 ms | 370.2 ms | **1.24×** | 1 gray level | 0.0000 |
+| automatic fallback, `torch.jit.trace` + `freeze` | 324.0 ms | 348.0 ms | 1.07× | 0 (bit-identical) | 0.0000 |
+
+- Machine: AMD Ryzen 9 5950X (Zen 3, no AVX-512, no AMX), torch 2.15.0+cpu with oneDNN, 40 MIT1003 stimuli. Every lever is measured against a baseline taken in the **same process, interleaved per image**, and the three control runs (baseline against itself) come out at 0.990×, 0.990× and 0.999×: milliseconds are therefore only comparable within a row, and a lever under ~1.01× is inside the noise band and is not claimed as a speedup. The protocol and the raw JSON are in the saliency-bench `benchmark/probe/` checkout, `RESULTS.md`.
+- `--compile` builds its kernels on the first image. Measured at the command line, one image costs **1.41 s** eager, **10.21 s** with a cold inductor cache and **3.61 s** with a warm one. On a folder it is the per-image cost that counts, and a 1003-stimulus run of the same pipeline in one process took **365 s eager against 178 s compiled (2.05×)**; the interleaved 40-image protocol gives a more conservative 1.66×, always against a baseline taken beside it (both agree on the compiled side, 187 ms vs 178 ms per image). At those rates (186 ms saved per image) the break-even is ~12 images on a warm cache and ~47 on a cold build, so leave it off for one image, on for a folder, and point `TORCHINDUCTOR_CACHE_DIR` somewhere persistent if you run it repeatedly.
+- 8 intra-op threads beat 16 for this model (298 ms vs 370 ms per image) and they still do with `--compile` on, but only by 1.04× (174 ms vs 181 ms, 200 stimuli, measured twice); 32 loses everywhere (0.63×). TranSalNet, the sibling repository, is the other way round: 16 is right there. With `--threads` absent, torch's own default is left untouched.
+- `channels_last` (0.98×), bf16 (111× slower without AVX512-BF16), int8 static (cannot be built: `_maxpool_same` calls `torch.finfo` on an fx Proxy) and dynamic (1.00×, a no-op here), and IPEX (no wheel for this torch, AVX-512/AMX only) were measured too and are not shipped; `RESULTS.md` carries the number that rejected each.
+- The `_area_weights` interpolation matrices are memoised inside `predict.py`, keyed on `(in_size, out_size, dtype)`: built once per process instead of once per image (4.6 ms per image saved, output bit-identical).
+
+On NixOS, inductor needs a wrapped C++ compiler and the `openssl` CLI (it hashes its precompiled headers with it):
+
+```
+nix shell nixpkgs#gcc nixpkgs#openssl -c uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --compile inductor
+```
+
+Without them, `--compile inductor` prints what failed and why, and the NixOS command, then continues
+with `torch.jit.trace` + `freeze` (the 1.07× lever above) instead of failing.
+
 ## Hub Version
 
 [![](https://img.shields.io/badge/tensorflow-v2.15.0-orange.svg?style=flat-square)](https://www.tensorflow.org/)
