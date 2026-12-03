@@ -73,7 +73,7 @@ The conversion verifies itself: it runs the original frozen graph and the PyTorc
 uv run tools/convert_weights.py --dataset salicon
 ```
 
-The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `loss.py`, `utils.py`, `config.py`, and the `train` phase) is kept **unchanged** and still requires TensorFlow 1.13 and Python 3.6 as described above. `predict.py` is the modern inference path: it mirrors the preprocessing and postprocessing of `data.py` exactly and produces the same saliency maps as `python main.py test`, only in PyTorch.
+The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `loss.py`, `utils.py`, `config.py`, and the `train` phase) is kept **unchanged** and still requires TensorFlow 1.13 and Python 3.6 as described above. `predict.py` is the modern inference path: it mirrors the preprocessing and postprocessing of `data.py` and produces the same saliency maps as `python main.py test`. Running both pipelines on the same image gives maps that differ only through the JPEG decoder (PIL here, TensorFlow's own decoder there) and by ±1 gray level where TensorFlow's quantised bicubic weight table rounds differently.
 
 ## Hub Version
 

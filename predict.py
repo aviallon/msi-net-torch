@@ -30,11 +30,31 @@ import config  # noqa: E402  (dataset dimensions: the original single source of 
 from msinet_torch import MSINet  # noqa: E402
 
 
+def _area_weights(in_size: int, out_size: int, dtype: torch.dtype) -> torch.Tensor:
+    """TF1 ``resize_area(align_corners=True)`` as a weight matrix.
+
+    This is not the exact area ratio: TF walks the input with a span of
+    ``(in-1)/(out-1)`` and averages whatever each span overlaps, whereas
+    ``F.interpolate(mode="area")`` uses ``in/out`` (TF's align_corners=False).
+    The two differ by up to 126 gray levels at edges, so the matrices are built
+    explicitly rather than trusting a torch mode to mean the same thing.
+    """
+    span = (in_size - 1) / (out_size - 1) if out_size > 1 else float(in_size)
+    weights = torch.zeros(out_size, in_size, dtype=dtype)
+    for i in range(out_size):
+        lo = i * span
+        hi = min((i + 1) * span, float(in_size))
+        for j in range(int(np.floor(lo)), min(int(np.ceil(hi)), in_size)):
+            weights[i, j] = (min(hi, j + 1) - max(lo, j)) / (hi - lo)
+    return weights
+
+
 def resize_image(image: np.ndarray, target_size: tuple[int, int], overfull: bool = False) -> np.ndarray:
     """``data.py::_resize_image``: keep the aspect ratio, AREA when shrinking, BICUBIC when enlarging.
 
-    ``align_corners=True`` is TF1's default for both: sample positions are
-    ``i * (in - 1) / (out - 1)``, which is what torch's align_corners=True does too.
+    data.py asks for ``align_corners=True`` in both branches. For bicubic that is
+    exactly torch's ``align_corners=True`` (they agree to TF's weight LUT, 5e-4).
+    For area it is not any torch mode, hence ``_area_weights``.
     """
     height, width = image.shape[:2]
     height_ratio = target_size[0] / float(height)
@@ -50,7 +70,9 @@ def resize_image(image: np.ndarray, target_size: tuple[int, int], overfull: bool
         tensor = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0)  # 1,C,H,W
 
     if shrinking:
-        tensor = F.interpolate(tensor, size=new_size, mode="area")
+        rows = _area_weights(height, new_size[0], tensor.dtype)
+        cols = _area_weights(width, new_size[1], tensor.dtype)
+        tensor = torch.matmul(torch.matmul(rows, tensor), cols.t())
     else:
         tensor = F.interpolate(tensor, size=new_size, mode="bicubic", align_corners=True)
 
