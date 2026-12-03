@@ -14,6 +14,7 @@ checks them against TensorFlow on every conversion, so the output matches what
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -108,6 +109,40 @@ def crop_image(image: np.ndarray, target_size: tuple[int, int]) -> np.ndarray:
     crop_top = int(np.floor((height - target_size[0]) / 2.0))
     crop_left = int(np.floor((width - target_size[1]) / 2.0))
     return image[crop_top:crop_top + target_size[0], crop_left:crop_left + target_size[1]]
+
+
+def validate_input(path: Path) -> None:
+    """Fail fast on an unreadable input, before the costly checkpoint work.
+
+    Decoding is done here rather than later so a typo or a mislabelled file exits
+    in milliseconds instead of after a 92 MB download.
+    """
+    if not path.exists():
+        raise SystemExit(f"error: input image not found: {path}")
+    if not path.is_file():
+        raise SystemExit(f"error: input image is not a file: {path}")
+    try:
+        with Image.open(path) as probe:
+            probe.load()  # decode now: a corrupt file must fail here, not mid-pipeline
+    except Exception as exc:  # UnidentifiedImageError, truncated data, bomb, ...
+        raise SystemExit(f"error: cannot decode input image: {path} ({exc})") from None
+
+
+def validate_output(path: Path) -> None:
+    """The destination must be writable. Nothing is created here, on purpose."""
+    if path.exists():
+        if path.is_dir():
+            raise SystemExit(f"error: output path is a directory: {path}")
+        if not os.access(path, os.W_OK):
+            raise SystemExit(f"error: output file is not writable: {path}")
+        return
+    ancestor = path.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise SystemExit(f"error: cannot create the output directory of: {path}")
+    if not os.access(ancestor, os.W_OK | os.X_OK):
+        raise SystemExit(f"error: cannot write to output directory: {ancestor}")
 
 
 def checkpoint_path(args: argparse.Namespace) -> Path:
@@ -209,6 +244,9 @@ def main() -> None:
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     args = parser.parse_args()
 
+    validate_input(args.input)
+    validate_output(args.output)
+
     device = select_device(args.device)
     weights = checkpoint_path(args)
     weights = ensure_weights(args.dataset or "salicon", weights, explicit=args.weights is not None)
@@ -238,10 +276,13 @@ def main() -> None:
     saliency = np.round(saliency).astype(np.uint8)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    if args.output.suffix.lower() in (".jpg", ".jpeg"):
-        Image.fromarray(saliency).save(args.output, quality=100)
-    else:
-        Image.fromarray(saliency).save(args.output)  # PNG: lossless
+    try:
+        if args.output.suffix.lower() in (".jpg", ".jpeg"):
+            Image.fromarray(saliency).save(args.output, quality=100)
+        else:
+            Image.fromarray(saliency).save(args.output)  # PNG: lossless
+    except OSError as exc:
+        raise SystemExit(f"error: cannot write output image: {args.output} ({exc})") from None
 
     print(f">> wrote {args.output} ({saliency.shape[1]}x{saliency.shape[0]}) "
           f"with the {dataset} model on {device}")
