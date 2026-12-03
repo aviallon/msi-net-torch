@@ -229,10 +229,10 @@ def main() -> None:
     batch = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0).to(device)
     with torch.inference_mode():
         maps = model(batch)
-    saliency = np.array(maps[0, 0].cpu(), dtype=np.float32)  # data.py keeps the map in float32
+        saliency = maps[0, 0].numpy().copy()  # data.py keeps the saliency map in float32
 
     # postprocess_saliency_map: overfull resize, centre crop, round, 8-bit grayscale.
-    saliency = saliency * np.float32(255.0)
+    saliency *= np.float32(255.0)
     saliency = resize_image(saliency, original_size, overfull=True)
     saliency = crop_image(saliency, original_size)
     saliency = np.round(saliency).astype(np.uint8)
