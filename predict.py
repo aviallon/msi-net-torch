@@ -8,7 +8,8 @@ is pulled into a throw-away environment for that one conversion only); afterward
 the cached ``weights/msinet_<dataset>_cpu.pth`` is reused and this script needs
 nothing but numpy, pillow and torch.
 
-Pre- and post-processing mirror ``data.py`` exactly, so the output matches what
+Pre- and post-processing mirror ``data.py``, and ``tools/convert_weights.py``
+checks them against TensorFlow on every conversion, so the output matches what
 ``python main.py test`` writes with the original TF 1.13 code.
 """
 
@@ -39,6 +40,10 @@ def _area_weights(in_size: int, out_size: int, dtype: torch.dtype) -> torch.Tens
     The two differ by up to 126 gray levels at edges, so the matrices are built
     explicitly rather than trusting a torch mode to mean the same thing.
     """
+    if out_size > in_size:
+        # The span formula only describes a shrink: enlarging it would leave input
+        # rows unpicked and silently paint a black line into the output.
+        raise ValueError(f"_area_weights cannot enlarge {in_size} -> {out_size}")
     span = (in_size - 1) / (out_size - 1) if out_size > 1 else float(in_size)
     weights = torch.zeros(out_size, in_size, dtype=dtype)
     for i in range(out_size):
@@ -55,6 +60,8 @@ def resize_image(image: np.ndarray, target_size: tuple[int, int], overfull: bool
     data.py asks for ``align_corners=True`` in both branches. For bicubic that is
     exactly torch's ``align_corners=True`` (they agree to TF's weight LUT, 5e-4).
     For area it is not any torch mode, hence ``_area_weights``.
+
+    The dtype is preserved, like data.py: float32 goes in, float32 comes out.
     """
     height, width = image.shape[:2]
     height_ratio = target_size[0] / float(height)
@@ -77,7 +84,7 @@ def resize_image(image: np.ndarray, target_size: tuple[int, int], overfull: bool
         tensor = F.interpolate(tensor, size=new_size, mode="bicubic", align_corners=True)
 
     out = tensor.squeeze(0).permute(1, 2, 0) if image.ndim == 3 else tensor.squeeze()
-    return np.clip(out.numpy().astype(np.float64), 0.0, 255.0)
+    return np.clip(out.numpy(), 0.0, 255.0)
 
 
 def pad_image(image: np.ndarray, target_size: tuple[int, int], value: float) -> np.ndarray:
@@ -103,10 +110,22 @@ def crop_image(image: np.ndarray, target_size: tuple[int, int]) -> np.ndarray:
     return image[crop_top:crop_top + target_size[0], crop_left:crop_left + target_size[1]]
 
 
-def ensure_weights(dataset: str, weights: Path) -> Path:
+def checkpoint_path(args: argparse.Namespace) -> Path:
+    """Where the checkpoint lives: ``--weights`` or ``weights/msinet_<dataset>_cpu.pth``."""
+    if args.weights is not None:
+        return args.weights
+    return ROOT / "weights" / f"msinet_{args.dataset or 'salicon'}_cpu.pth"
+
+
+def ensure_weights(dataset: str, weights: Path, explicit: bool) -> Path:
     """Convert (and download) the checkpoint on first use -- one code path, also when offline."""
     if weights.is_file():
         return weights
+    if explicit:
+        raise SystemExit(
+            f"{weights} does not exist.\n"
+            f"Build it with: uv run tools/convert_weights.py --dataset {dataset} --out {weights}"
+        )
     if shutil.which("uv") is None:
         raise SystemExit(
             f"{weights} is missing and `uv` is not on PATH, so the checkpoint cannot be built.\n"
@@ -120,8 +139,61 @@ def ensure_weights(dataset: str, weights: Path) -> Path:
     return weights
 
 
+def load_checkpoint(path: Path) -> tuple[dict, dict | None]:
+    """Read a converted checkpoint, turning every failure into an actionable message."""
+    if path.stat().st_size == 0:
+        raise SystemExit(f"{path} is empty. Delete it and re-run to convert it again.")
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception as exc:  # corrupt zip, truncated pickle, unpicklable payload
+        raise SystemExit(
+            f"{path} could not be read as a PyTorch checkpoint ({type(exc).__name__}: {exc}).\n"
+            f"Delete it and re-run to convert it again."
+        ) from None
+    if not isinstance(payload, dict) or "state_dict" not in payload:
+        raise SystemExit(f"{path} has no 'state_dict'. Delete it and re-run to convert it again.")
+    meta = payload.get("meta")
+    return payload["state_dict"], meta if isinstance(meta, dict) else None
+
+
+def resolve_dataset(dataset_arg: str | None, meta: dict | None) -> tuple[str, tuple[int, int]]:
+    """Pick the dataset whose dims the model must be fed, refusing every ambiguity."""
+    meta_dataset = meta.get("dataset") if meta else None
+    if meta_dataset is not None and dataset_arg is not None and dataset_arg != meta_dataset:
+        raise SystemExit(
+            f"The checkpoint holds the '{meta_dataset}' model, but --dataset {dataset_arg} was requested.\n"
+            f"Drop --dataset (the checkpoint names its own dataset), or pass the {dataset_arg} checkpoint."
+        )
+    dataset = dataset_arg or meta_dataset or "salicon"
+    if f"image_size_{dataset}" not in config.DIMS:
+        raise SystemExit(f"unknown dataset {dataset!r}; known: {sorted(config.DIMS)}")
+
+    dims = tuple(config.DIMS[f"image_size_{dataset}"])
+    meta_dims = tuple(meta["dims"]) if meta and meta.get("dims") else None
+    if meta_dims is not None and meta_dims != dims:
+        raise SystemExit(
+            f"The checkpoint was built for {meta_dims[0]}x{meta_dims[1]} but config.py says "
+            f"{dataset} is {dims[0]}x{dims[1]}.\nOne of the two is stale; refusing to predict on the wrong grid."
+        )
+    if meta is None:
+        print(f">> warning: the checkpoint carries no metadata, assuming '{dataset}' at {dims[0]}x{dims[1]}")
+    elif not meta.get("verified", False):
+        print(">> warning: this checkpoint was written with --skip-check, it was never compared against TF")
+    return dataset, meta_dims or dims
+
+
+def select_device(name: str) -> torch.device:
+    if name == "cpu":
+        return torch.device("cpu")
+    if name == "cuda" and not torch.cuda.is_available():
+        raise SystemExit("--device cuda was requested but torch reports no CUDA device; use --device cpu.")
+    if name == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(name)
+
+
 def main() -> None:
-    datasets = sorted("salicon mit1003 cat2000 dutomron pascals osie fiwi".split())
+    datasets = sorted(key[len("image_size_"):] for key in config.DIMS)
 
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -129,23 +201,23 @@ def main() -> None:
     )
     parser.add_argument("input", metavar="INPUT_IMAGE", type=Path)
     parser.add_argument("output", metavar="OUTPUT_IMAGE", type=Path)
-    parser.add_argument("--dataset", default="salicon", choices=datasets)
-    parser.add_argument("--weights", type=Path, default=None)
+    parser.add_argument("--dataset", default=None, choices=datasets,
+                        help="dataset whose checkpoint and input size to use (default: salicon, or the "
+                             "checkpoint's own dataset when --weights names one)")
+    parser.add_argument("--weights", type=Path, default=None,
+                        help="checkpoint to use (default: weights/msinet_<dataset>_cpu.pth)")
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     args = parser.parse_args()
 
-    if args.device == "auto":
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    else:
-        device = torch.device(args.device)
+    device = select_device(args.device)
+    weights = checkpoint_path(args)
+    weights = ensure_weights(args.dataset or "salicon", weights, explicit=args.weights is not None)
 
-    target_size = config.DIMS["image_size_" + args.dataset]
-    weights = args.weights or ROOT / "weights" / f"msinet_{args.dataset}_cpu.pth"
-    weights = ensure_weights(args.dataset, weights)
+    state_dict, meta = load_checkpoint(weights)
+    dataset, target_size = resolve_dataset(args.dataset, meta)
 
-    payload = torch.load(weights, map_location="cpu", weights_only=True)
     model = MSINet()
-    model.load_state_dict(payload["state_dict"], strict=True)
+    model.load_state_dict(state_dict, strict=True)
     model.to(device).eval()
 
     original = np.asarray(Image.open(args.input).convert("RGB")).astype(np.float32)
@@ -154,24 +226,25 @@ def main() -> None:
     image = resize_image(original, target_size)
     image = pad_image(image, target_size, 126.0)
 
-    batch = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0).float().to(device)
+    batch = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0).to(device)
     with torch.inference_mode():
         maps = model(batch)
-    saliency = maps[0].squeeze(0).cpu().numpy().astype(np.float64)
+    saliency = np.array(maps[0, 0].cpu(), dtype=np.float32)  # data.py keeps the map in float32
 
-    saliency *= 255.0
+    # postprocess_saliency_map: overfull resize, centre crop, round, 8-bit grayscale.
+    saliency = saliency * np.float32(255.0)
     saliency = resize_image(saliency, original_size, overfull=True)
     saliency = crop_image(saliency, original_size)
     saliency = np.round(saliency).astype(np.uint8)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    suffix = args.output.suffix.lower()
-    if suffix in (".jpg", ".jpeg"):
+    if args.output.suffix.lower() in (".jpg", ".jpeg"):
         Image.fromarray(saliency).save(args.output, quality=100)
     else:
         Image.fromarray(saliency).save(args.output)  # PNG: lossless
 
-    print(f">> wrote {args.output} ({saliency.shape[1]}x{saliency.shape[0]}) on {device}")
+    print(f">> wrote {args.output} ({saliency.shape[1]}x{saliency.shape[0]}) "
+          f"with the {dataset} model on {device}")
 
 
 if __name__ == "__main__":

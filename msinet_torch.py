@@ -17,12 +17,12 @@ IMAGENET_MEAN = (103.939, 116.779, 123.68)
 
 
 def _conv(cin: int, cout: int, kernel_size: int = 3, dilation: int = 1) -> nn.Conv2d:
-    """A conv whose padding reproduces TF's ``padding="same"`` for stride 1.
+    """A conv whose padding reproduces TF's ``padding="same"``.
 
-    TF pads an odd kernel symmetrically, so the amount is ``kernel_size // 2`` per
-    side -- and for a dilated conv TF counts the *effective* kernel, which makes
-    the symmetric pad equal to the dilation rate (2 for conv5, 4/8/12 for the
-    atrous branches of the ASPP).
+    Scope: odd kernels with stride 1, the only combination this graph uses. TF
+    then pads symmetrically by ``kernel_size // 2`` per side, and for a dilated
+    conv by the same amount counted on the *effective* kernel -- i.e. the pad
+    equals the dilation rate (2 for conv5, 4/8/12 for the atrous ASPP branches).
     """
     padding = dilation * (kernel_size // 2)
     return nn.Conv2d(cin, cout, kernel_size, padding=padding, dilation=dilation)
@@ -71,18 +71,25 @@ class MSINet(nn.Module):
         """TF ``max_pooling2d(k=2, s=1, padding="same")``.
 
         SAME with stride 1 on an even kernel pads one extra row and column *at the
-        end* (bottom/right), never symmetrically.  TF pads with -inf, so do we:
-        pooling on a 0 pad would be harmless after a ReLU but not on principle.
+        end* (bottom/right), never symmetrically.  TF pads with -inf; the dtype's
+        minimum is the same thing for a max and keeps the tensor free of infinities.
+
+        The constant is written out instead of read from ``torch.finfo(x.dtype)``:
+        that expression is a Python-level attribute access on the traced tensor's
+        dtype, which ``torch.fx``'s symbolic tracer refuses, so the whole graph
+        could not be traced.  It is float32's minimum, the dtype this model runs
+        in.
         """
-        x = F.pad(x, (0, 1, 0, 1), value=float("-inf"))
+        x = F.pad(x, (0, 1, 0, 1), value=-3.4028234663852886e38)
         return F.max_pool2d(x, kernel_size=2, stride=1)
 
     def _upsample(self, x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
         """TF1 ``ResizeBilinear(align_corners=False, half_pixel_centers=False)``.
 
-        The legacy TF1 kernel samples at ``i * in/out``; it does NOT use half-pixel
-        centres, so neither ``align_corners`` setting of ``F.interpolate`` matches it
-        (they differ by ~50 gray levels on this graph).  Hence the manual lerp.
+        The legacy TF1 kernel samples at ``i * in/out`` (i.e. ``[0, in)``) instead
+        of at half-pixel centres, so neither ``align_corners`` setting of
+        ``F.interpolate`` matches it: on this graph they differ by ~50 gray levels.
+        Hence the manual lerp.
         """
         in_h, in_w = x.shape[-2:]
         out_h, out_w = size
@@ -139,8 +146,9 @@ class MSINet(nn.Module):
         branch4 = F.relu(self.aspp_conv1_4(features))
 
         # Global scene context: average to 1x1, project, then spread back over the
-        # feature grid.  From 1x1 every bilinear sample position is negative and
-        # clamps to the single pixel, so this is a constant fill in TF too.
+        # feature grid.  Resampling 1x1 samples at i/out, which lies in [0, 1), so it
+        # floors to pixel 0 and the next neighbour clamps back to 0: a constant fill
+        # in TF too, not an interpolation.
         branch5 = features.mean(dim=(2, 3), keepdim=True)
         branch5 = F.relu(self.aspp_conv1_5(branch5))
         branch5 = self._upsample(branch5, size)

@@ -65,15 +65,15 @@ uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --dataset mit1003
 uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --device cpu --weights weights/msinet_salicon_cpu.pth
 ```
 
-The result is written at the original image dimensions as an 8-bit grayscale map. On the first run, `tools/convert_weights.py` downloads the published frozen graph and converts it to `weights/msinet_<dataset>_cpu.pth`; that conversion is the only step that needs TensorFlow, which uv pulls into a throw-away environment (declared inline in the script, PEP 723). Afterwards the cached checkpoint is reused and nothing but numpy, pillow and torch is installed. Only the `_cpu` graphs are supported: the `_gpu` graphs cannot be executed by an installable TensorFlow here, so they could never be verified.
+The result is written at the original image dimensions as an 8-bit grayscale map. On the first run, `tools/convert_weights.py` downloads the published frozen graph and converts it to `weights/msinet_<dataset>_cpu.pth`; that conversion is the only step that needs TensorFlow, which uv pulls into a throw-away environment (declared inline in the script, PEP 723). Afterwards the cached checkpoint is reused and nothing but numpy, pillow and torch is installed. Only the `_cpu` graphs are supported: the `_gpu` graphs cannot be executed by an installable TensorFlow here, so they could never be verified. `main.py` defaults to `device: "gpu"` in `config.py`, so its `test` phase uses the `_gpu` graph — for a like-for-like comparison with `predict.py`, set `device` to `"cpu"` there (or accept that the two differ by floating-point noise, since the graphs are trained separately).
 
-The conversion verifies itself: it runs the original frozen graph and the PyTorch module on the same inputs and refuses to write the checkpoint if they differ by more than `1e-4`. To re-run that proof at any time:
+The conversion verifies itself: it runs the original frozen graph and the PyTorch module on the same inputs, checks the hand-written preprocessing against TensorFlow's own kernels (resize, pad, crop, and the whole pipeline end to end), and refuses to write the checkpoint if any of it disagrees. To re-run that proof at any time:
 
 ```
 uv run tools/convert_weights.py --dataset salicon
 ```
 
-The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `loss.py`, `utils.py`, `config.py`, and the `train` phase) is kept **unchanged** and still requires TensorFlow 1.13 and Python 3.6 as described above. `predict.py` is the modern inference path: it mirrors the preprocessing and postprocessing of `data.py` and produces the same saliency maps as `python main.py test`. Running both pipelines on the same image gives maps that differ only through the JPEG decoder (PIL here, TensorFlow's own decoder there) and by ±1 gray level where TensorFlow's quantised bicubic weight table rounds differently.
+The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `loss.py`, `utils.py`, `config.py`, and the `train` phase) is kept **unchanged** and still requires TensorFlow 1.13 and Python 3.6 as described above. `predict.py` is the modern inference path: it mirrors the preprocessing and postprocessing of `data.py` and produces the same saliency maps as `python main.py test` with the **cpu** model. Running both pipelines on the same image gives maps that differ only through the JPEG decoder (PIL here, TensorFlow's own decoder there) and by ±1 gray level where TensorFlow's quantised bicubic weight table rounds differently. Writing the output as `.png` is byte-lossless; a `.jpg` output additionally goes through the JPEG encoder and is not.
 
 ## Hub Version
 
