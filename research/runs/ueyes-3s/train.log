@@ -1,0 +1,56 @@
+>> split: train=1684 val=188 (full train=1684, val=188, test=108) window=3s device=cuda world_size=1 global_batch=8 per_rank_batch=8
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 22118400, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 22118400, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+>> baseline val_cc=0.5048 val_kld_loss=1.1019
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 22118400, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 22118400, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 55296000, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 22118400, provided ptr: 0 size: 0
+MIOpen: Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 22118400, provided ptr: 0 size: 0
+>> epoch 1/30 lr=1.00e-06 train_loss=0.8145 val_cc=0.6547 val_kld_loss=0.7416 time=504.5s peak_gpu=2265MB
+>> epoch 2/30 lr=1.00e-06 train_loss=0.7036 val_cc=0.6763 val_kld_loss=0.6972 time=476.6s peak_gpu=2266MB
+>> epoch 3/30 lr=1.00e-06 train_loss=0.6698 val_cc=0.6896 val_kld_loss=0.6703 time=470.1s peak_gpu=2266MB
+>> epoch 4/30 lr=1.00e-06 train_loss=0.6470 val_cc=0.6982 val_kld_loss=0.6531 time=469.1s peak_gpu=2266MB
+>> epoch 5/30 lr=1.00e-06 train_loss=0.6302 val_cc=0.7046 val_kld_loss=0.6403 time=469.6s peak_gpu=2266MB
+>> epoch 6/30 lr=1.00e-06 train_loss=0.6173 val_cc=0.7086 val_kld_loss=0.6321 time=468.9s peak_gpu=2266MB
+>> epoch 7/30 lr=1.00e-06 train_loss=0.6067 val_cc=0.7125 val_kld_loss=0.6245 time=476.0s peak_gpu=2266MB
+>> epoch 8/30 lr=1.00e-06 train_loss=0.5976 val_cc=0.7151 val_kld_loss=0.6193 time=471.4s peak_gpu=2266MB
+>> epoch 9/30 lr=1.00e-06 train_loss=0.5896 val_cc=0.7175 val_kld_loss=0.6145 time=468.7s peak_gpu=2266MB
+>> epoch 10/30 lr=1.00e-06 train_loss=0.5824 val_cc=0.7188 val_kld_loss=0.6118 time=473.5s peak_gpu=2266MB
+>> epoch 11/30 lr=1.00e-06 train_loss=0.5757 val_cc=0.7204 val_kld_loss=0.6084 time=479.4s peak_gpu=2266MB
+>> epoch 12/30 lr=1.00e-06 train_loss=0.5696 val_cc=0.7216 val_kld_loss=0.6059 time=471.5s peak_gpu=2266MB
+>> epoch 13/30 lr=1.00e-06 train_loss=0.5638 val_cc=0.7224 val_kld_loss=0.6038 time=470.8s peak_gpu=2266MB
+>> epoch 14/30 lr=1.00e-06 train_loss=0.5581 val_cc=0.7233 val_kld_loss=0.6015 time=477.3s peak_gpu=2266MB
+>> epoch 15/30 lr=1.00e-06 train_loss=0.5529 val_cc=0.7238 val_kld_loss=0.6003 time=482.8s peak_gpu=2266MB
+>> epoch 16/30 lr=1.00e-06 train_loss=0.5480 val_cc=0.7246 val_kld_loss=0.5986 time=474.1s peak_gpu=2266MB
+>> epoch 17/30 lr=1.00e-06 train_loss=0.5430 val_cc=0.7254 val_kld_loss=0.5968 time=482.0s peak_gpu=2266MB
+>> epoch 18/30 lr=1.00e-06 train_loss=0.5384 val_cc=0.7254 val_kld_loss=0.5966 time=476.5s peak_gpu=2266MB
+>> epoch 19/30 lr=1.00e-06 train_loss=0.5337 val_cc=0.7262 val_kld_loss=0.5952 time=483.8s peak_gpu=2266MB
+>> epoch 20/30 lr=1.00e-06 train_loss=0.5293 val_cc=0.7251 val_kld_loss=0.5967 time=469.9s peak_gpu=2266MB
+>> epoch 21/30 lr=1.00e-06 train_loss=0.5250 val_cc=0.7261 val_kld_loss=0.5944 time=488.6s peak_gpu=2266MB
+>> epoch 22/30 lr=1.00e-06 train_loss=0.5206 val_cc=0.7264 val_kld_loss=0.5941 time=498.0s peak_gpu=2266MB
+>> epoch 23/30 lr=1.00e-06 train_loss=0.5166 val_cc=0.7266 val_kld_loss=0.5935 time=517.1s peak_gpu=2266MB
+>> epoch 24/30 lr=1.00e-06 train_loss=0.5123 val_cc=0.7261 val_kld_loss=0.5946 time=520.7s peak_gpu=2266MB
+>> epoch 25/30 lr=1.00e-06 train_loss=0.5083 val_cc=0.7261 val_kld_loss=0.5940 time=528.0s peak_gpu=2266MB
+>> epoch 26/30 lr=1.00e-06 train_loss=0.5043 val_cc=0.7256 val_kld_loss=0.5952 time=524.1s peak_gpu=2266MB
+>> epoch 27/30 lr=1.00e-06 train_loss=0.5006 val_cc=0.7263 val_kld_loss=0.5938 time=536.4s peak_gpu=2266MB
+>> epoch 28/30 lr=5.00e-07 train_loss=0.4963 val_cc=0.7253 val_kld_loss=0.5956 time=520.4s peak_gpu=2266MB
+>> early stop at epoch 28 (best epoch 23, val_cc 0.7266)
+EXIT=0
