@@ -13,19 +13,81 @@ dependencies = [
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff"]
+# uv applies [tool.uv.sources] only to direct dependencies.  These are the
+# ROCm SDK components that torch/rocm pull transitively, listed here so they
+# resolve from the AMD index instead of being attributed to the PyTorch mirror.
+rocm-sdk-index = [
+    "triton-rocm",
+    "rocm-sdk-core==10.2.0",
+    "rocm-sdk-libraries==10.2.0",
+    "rocm-sdk-device-gfx1010==10.2.0",
+    "rocm-sdk-device-gfx1011==10.2.0",
+    "rocm-sdk-device-gfx1012==10.2.0",
+    "rocm-sdk-device-gfx1030==10.2.0",
+    "rocm-sdk-device-gfx1031==10.2.0",
+    "rocm-sdk-device-gfx1032==10.2.0",
+    "rocm-sdk-device-gfx1033==10.2.0",
+    "rocm-sdk-device-gfx1034==10.2.0",
+    "rocm-sdk-device-gfx1035==10.2.0",
+    "rocm-sdk-device-gfx1036==10.2.0",
+    "rocm-sdk-device-gfx1100==10.2.0",
+    "rocm-sdk-device-gfx1101==10.2.0",
+    "rocm-sdk-device-gfx1102==10.2.0",
+    "rocm-sdk-device-gfx1103==10.2.0",
+    "rocm-sdk-device-gfx1150==10.2.0",
+    "rocm-sdk-device-gfx1151==10.2.0",
+    "rocm-sdk-device-gfx1152==10.2.0",
+    "rocm-sdk-device-gfx1153==10.2.0",
+    "rocm-sdk-device-gfx1200==10.2.0",
+    "rocm-sdk-device-gfx1201==10.2.0",
+    "rocm-sdk-device-gfx1250==10.2.0",
+    "rocm-sdk-device-gfx908==10.2.0",
+    "rocm-sdk-device-gfx90a==10.2.0",
+    "rocm-sdk-device-gfx942==10.2.0",
+    "rocm-sdk-device-gfx950==10.2.0",
+]
 
 [[tool.uv.index]]
 name = "pytorch-rocm"
 url = "https://download.pytorch.org/whl/rocm10.2"
+explicit = true
 
 [[tool.uv.index]]
 name = "rocm-amd"
 url = "https://stable.repo.amd.com/rocm/core/whl-next/"
+explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-rocm" }]
 triton-rocm = [{ index = "pytorch-rocm" }]
 rocm = [{ index = "rocm-amd" }]
+rocm-sdk-core = [{ index = "rocm-amd" }]
+rocm-sdk-libraries = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1010 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1011 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1012 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1030 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1031 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1032 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1033 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1034 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1035 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1036 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1100 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1101 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1102 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1103 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1150 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1151 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1152 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1153 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1200 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1201 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx1250 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx908 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx90a = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx942 = [{ index = "rocm-amd" }]
+rocm-sdk-device-gfx950 = [{ index = "rocm-amd" }]
 
 [tool.uv]
 # Inference scripts only: nothing to build or install from this repository.

@@ -15,7 +15,6 @@ import argparse
 import csv
 import hashlib
 import json
-import os
 import shutil
 import urllib.request
 import zipfile
@@ -197,7 +196,6 @@ def main() -> None:
         unpack(args.root)
     else:
         summary(args.root, args.summary_out)
-    os.environ.setdefault("UEYES_ROOT", str(args.root))
 
 
 if __name__ == "__main__":

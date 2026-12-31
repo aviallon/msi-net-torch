@@ -47,9 +47,13 @@ def cc_per_image(pred: torch.Tensor, gt: torch.Tensor) -> torch.Tensor:
 
 
 def cc_mean(pred: torch.Tensor, gt: torch.Tensor) -> torch.Tensor:
-    """Mean CC over images, ignoring images with a constant map (NaN)."""
+    """Mean CC over images, ignoring images with a constant map (NaN).
+
+    Returns NaN when every image is invalid: a fully degenerate prediction must
+    never masquerade as a valid 0.0 validation score.
+    """
     values = cc_per_image(pred, gt)
     valid = torch.isfinite(values)
     if not bool(valid.any()):
-        return torch.zeros((), dtype=values.dtype, device=values.device)
+        return torch.full((), float("nan"), dtype=values.dtype, device=values.device)
     return values[valid].mean()

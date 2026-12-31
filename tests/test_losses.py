@@ -57,4 +57,4 @@ def test_cc_per_image_and_mean() -> None:
     assert torch.isnan(cc_per_image(gt, constant)).all()
     mixed_pred = torch.cat([gt[:2], constant[:1]])
     assert torch.allclose(cc_mean(mixed_pred, gt), torch.tensor(1.0, dtype=torch.float64))
-    assert float(cc_mean(constant, gt)) == 0.0
+    assert torch.isnan(cc_mean(constant, gt))

@@ -40,7 +40,8 @@ _AREA_WEIGHTS_CACHE: dict[tuple[int, int, torch.dtype], torch.Tensor] = {}
 # What each accelerator was measured at on a 16-core Zen 3 (benchmark/probe/RESULTS.md).
 ACCELERATORS = {
     "torch.compile(backend=inductor)": "measured 1.66x, max|Δ| 1 gray level",
-    "torch.jit.trace + freeze": "measured 1.07x, bit-identical",
+    "torch.compile(backend=aot_eager)": "compiler-free fallback, bit-identical to eager",
+    "torch.jit.trace + freeze": "measured 1.07x, bit-identical (torch < 2.16)",
     "eager fp32": "the default path",
 }
 
@@ -107,7 +108,7 @@ def resize_image(image: np.ndarray, target_size: tuple[int, int], overfull: bool
     else:
         tensor = F.interpolate(tensor, size=new_size, mode="bicubic", align_corners=True)
 
-    out = tensor.squeeze(0).permute(1, 2, 0) if image.ndim == 3 else tensor.squeeze()
+    out = tensor.squeeze(0).permute(1, 2, 0) if image.ndim == 3 else tensor.squeeze(0).squeeze(0)
     return np.clip(out.numpy(), 0.0, 255.0)
 
 
@@ -215,6 +216,9 @@ def load_checkpoint(path: Path) -> tuple[dict, dict | None]:
     return payload["state_dict"], meta if isinstance(meta, dict) else None
 
 
+FINE_TUNE_DATASETS = ("ueyes",)
+
+
 def resolve_dataset(dataset_arg: str | None, meta: dict | None) -> tuple[str, tuple[int, int]]:
     """Pick the dataset whose dims the model must be fed, refusing every ambiguity."""
     meta_dataset = meta.get("dataset") if meta else None
@@ -224,12 +228,21 @@ def resolve_dataset(dataset_arg: str | None, meta: dict | None) -> tuple[str, tu
             f"Drop --dataset (the checkpoint names its own dataset), or pass the {dataset_arg} checkpoint."
         )
     dataset = dataset_arg or meta_dataset or "salicon"
-    if f"image_size_{dataset}" not in config.DIMS:
-        raise SystemExit(f"unknown dataset {dataset!r}; known: {sorted(config.DIMS)}")
+    known = sorted({*[key[len("image_size_"):] for key in config.DIMS], *FINE_TUNE_DATASETS})
+    if dataset not in config.DIMS and dataset not in FINE_TUNE_DATASETS:
+        raise SystemExit(f"unknown dataset {dataset!r}; known: {known}")
+
+    meta_dims = tuple(meta["dims"]) if meta and meta.get("dims") else None
+    if meta_dims is not None and len(meta_dims) != 2:
+        raise SystemExit(f"checkpoint metadata has invalid dims {meta_dims!r}")
+    if dataset in FINE_TUNE_DATASETS:
+        dims = (int(meta_dims[0]), int(meta_dims[1])) if meta_dims else (240, 320)
+        if meta_dims is None:
+            print(f">> warning: the checkpoint carries no dims, assuming '{dataset}' at {dims[0]}x{dims[1]}")
+        return dataset, dims
 
     config_dims = config.DIMS[f"image_size_{dataset}"]
-    dims: tuple[int, int] = (int(config_dims[0]), int(config_dims[1]))
-    meta_dims = tuple(meta["dims"]) if meta and meta.get("dims") else None
+    dims = (int(config_dims[0]), int(config_dims[1]))
     if meta_dims is not None and meta_dims != dims:
         raise SystemExit(
             f"The checkpoint was built for {meta_dims[0]}x{meta_dims[1]} but config.py says "
@@ -284,18 +297,16 @@ def one_line(exc: BaseException, limit: int = 240) -> str:
     return innermost if root is exc else f"{type(exc).__name__} <- {innermost}"
 
 
-def trace_and_freeze(model: torch.nn.Module, example: torch.Tensor) -> torch.jit.ScriptModule:
-    """``torch.jit.trace`` + ``freeze``: the fallback when inductor cannot build.
+def trace_and_freeze(model: torch.nn.Module, example: torch.Tensor) -> torch.nn.Module:
+    """``torch.jit.trace`` + ``freeze``: only available on torch < 2.16.
 
     A measured lever of its own (1.074x on this model, bit-identical to the fp32
-    eager map), not a consolation prize.
-
-    Tracing records the shapes it is handed, and this model unpacks ``x.shape``, so the
-    traced graph is specialised to the example batch's shape and is only valid for
-    that shape. The CLI traces on the very batch it then runs, once, and never reuses
-    the graph at another size: that is what makes the fallback sound here, and what
-    would make it wrong in a loop over mixed input sizes.
+    eager map) when the API exists. Tracing specialises to the example batch's
+    shape, which is sound here because the CLI traces on the very batch it then
+    runs once.
     """
+    if not (hasattr(torch.jit, "trace") and hasattr(torch.jit, "freeze")):
+        raise RuntimeError("torch.jit.trace/freeze are not available in this torch build")
     # torch.jit is deprecated in favour of torch.compile in this torch, and this
     # path exists precisely because torch.compile is unavailable: its warning
     # would only tell the user to do what they already tried.
@@ -314,12 +325,20 @@ def infer(model: torch.nn.Module, batch: torch.Tensor, compile_mode: str) -> tor
     """
     candidates: list[tuple[str, Callable[[], torch.nn.Module]]] = []
     if compile_mode == "inductor":
-        # Measured on this model: inductor 1.66x with max|Δ| 1 gray level, the traced
-        # and frozen graph 1.07x and bit-identical.
+        # Measured on this model: inductor 1.66x with max|Δ| 1 gray level; the
+        # compiler-free aot_eager fallback is bit-identical to eager. torch 2.16
+        # removed torch.jit.trace/freeze, so that candidate is gated on the API.
         candidates.append(
             ("torch.compile(backend=inductor)", lambda: cast(torch.nn.Module, torch.compile(model, backend="inductor")))
         )
-        candidates.append(("torch.jit.trace + freeze", lambda: trace_and_freeze(model, batch)))
+        candidates.append(
+            (
+                "torch.compile(backend=aot_eager)",
+                lambda: cast(torch.nn.Module, torch.compile(model, backend="aot_eager")),
+            )
+        )
+        if hasattr(torch.jit, "trace") and hasattr(torch.jit, "freeze"):
+            candidates.append(("torch.jit.trace + freeze", lambda: trace_and_freeze(model, batch)))
     candidates.append(("eager fp32", lambda: model))
 
     def report(message: str) -> None:
@@ -338,9 +357,10 @@ def infer(model: torch.nn.Module, batch: torch.Tensor, compile_mode: str) -> tor
             if label == "torch.compile(backend=inductor)":
                 report(">> inductor needs a wrapped C++ compiler and the openssl CLI: on NixOS, "
                        "nix shell nixpkgs#gcc nixpkgs#openssl -c uv run predict.py ...")
-                report(f">> falling back to {candidates[index + 1][0]}")
-            else:
+            if candidates[index + 1][0] == "eager fp32":
                 report(">> continuing eagerly instead: same map, the default fp32 speed")
+            else:
+                report(f">> falling back to {candidates[index + 1][0]}")
             continue
         report(f">> accelerator: {label} ({ACCELERATORS[label]})")
         return maps
@@ -348,7 +368,7 @@ def infer(model: torch.nn.Module, batch: torch.Tensor, compile_mode: str) -> tor
 
 
 def main() -> None:
-    datasets = sorted(key[len("image_size_"):] for key in config.DIMS)
+    datasets = sorted({*[key[len("image_size_"):] for key in config.DIMS], *FINE_TUNE_DATASETS})
 
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,

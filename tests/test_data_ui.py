@@ -127,3 +127,34 @@ def test_dataloader_batches(tmp_path: Path) -> None:
     assert images.shape[0] == 3
     assert images.shape[1:] == (3, *TARGET_SIZE)
     assert heatmaps.shape[1:] == (1, *TARGET_SIZE)
+
+
+def test_duplicate_stem_is_rejected(tmp_path: Path) -> None:
+    import shutil
+
+    root = tmp_path / "data"
+    make_synthetic_tree(root, per_category=2)
+    images_dir = root / "UEyes_dataset" / "images"
+    first = sorted(images_dir.glob("*.png"))[0]
+    shutil.copy(first, first.with_suffix(".jpg"))
+    try:
+        load_samples(root)
+    except ValueError as exc:
+        assert "duplicate file stem" in str(exc)
+    else:
+        raise AssertionError("duplicate stem was silently accepted")
+
+
+def test_empty_heatmap_is_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    make_synthetic_tree(root, per_category=2)
+    samples = load_samples(root)
+    target = samples[0]
+    Image.fromarray(np.zeros((100, 160), dtype=np.uint8), mode="L").save(target.heatmap_path)
+    dataset = UEyesDataset([target])
+    try:
+        dataset[0]
+    except ValueError as exc:
+        assert "empty ground-truth heatmap" in str(exc)
+    else:
+        raise AssertionError("empty heatmap was silently accepted")

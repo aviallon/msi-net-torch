@@ -75,6 +75,12 @@ def _index_files(directory: Path) -> dict[str, Path]:
     index: dict[str, Path] = {}
     for path in sorted(directory.iterdir()):
         if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+            previous = index.get(path.stem)
+            if previous is not None and previous != path:
+                raise ValueError(
+                    f"duplicate file stem {path.stem!r} in {directory}: "
+                    f"{previous.name} and {path.name}"
+                )
             index[path.stem] = path
             index[path.name] = path
     return index
@@ -227,6 +233,10 @@ class UEyesDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
         sample = self.samples[index]
         image = preprocess_image(load_image_array(sample.image_path), self.target_size)
         heatmap = preprocess_map(load_map_array(sample.heatmap_path), self.target_size) / 255.0
+        if float(heatmap.sum()) <= 0.0:
+            raise ValueError(
+                f"empty ground-truth heatmap for {sample.name}: {sample.heatmap_path}"
+            )
         image_tensor = torch.from_numpy(image).permute(2, 0, 1).float()
         heatmap_tensor = torch.from_numpy(heatmap).unsqueeze(0).float()
         return image_tensor, heatmap_tensor
