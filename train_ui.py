@@ -216,6 +216,10 @@ def run_training(
         if device_name == "cuda" and not torch.cuda.is_available():
             raise SystemExit("--device cuda was requested but torch reports no CUDA device")
         backend = "nccl" if use_cuda else "gloo"
+        if backend == "nccl":
+            # RCCL P2P across these two RX 7900 XT (separate PCIe roots) hung
+            # the GPUs with MMU page faults; host-staged copies are stable.
+            os.environ.setdefault("NCCL_P2P_DISABLE", "1")
         if not dist.is_initialized():
             dist.init_process_group(backend=backend)
         if backend == "nccl":
