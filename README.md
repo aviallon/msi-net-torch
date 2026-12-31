@@ -57,7 +57,7 @@ The `PATH` argument points to the folder where the test data is stored but can a
 
 ## Quick start (uv)
 
-Inference runs on **PyTorch** and needs neither TensorFlow nor Python 3.6. [`uv`](https://docs.astral.sh/uv/) resolves the environment and fetches a matching interpreter by itself:
+Inference runs on **PyTorch** and needs neither TensorFlow nor Python 3.6. [`uv`](https://docs.astral.sh/uv/) resolves the environment and fetches a matching interpreter by itself. The project pins `torch==2.16.0+rocm10.2` from the PyTorch ROCm 10.2 index and `rocm[libraries,device-gfx1100]==10.2.0` from the AMD index; both indexes are `explicit = true`, the ROCm SDK packages torch pulls are attributed to the AMD index in `uv.lock`, and `requires-python` is `>=3.11,<3.13` (torch 2.16 ROCm has no cp310 wheel). The resulting `.venv` is ~20 GB because the ROCm SDK libraries ship with it.
 
 ```
 uv run predict.py INPUT_IMAGE OUTPUT_IMAGE
@@ -65,7 +65,7 @@ uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --dataset mit1003
 uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --device cpu --weights weights/msinet_salicon_cpu.pth
 ```
 
-The result is written at the original image dimensions as an 8-bit grayscale map. On the first run, `tools/convert_weights.py` downloads the published frozen graph and converts it to `weights/msinet_<dataset>_cpu.pth`; that conversion is the only step that needs TensorFlow, which uv pulls into a throw-away environment (declared inline in the script, PEP 723). Afterwards the cached checkpoint is reused and nothing but numpy, pillow and torch is installed. Only the `_cpu` graphs are supported: the `_gpu` graphs cannot be executed by an installable TensorFlow here, so they could never be verified. `main.py` defaults to `device: "gpu"` in `config.py`, so its `test` phase uses the `_gpu` graph — for a like-for-like comparison with `predict.py`, set `device` to `"cpu"` there (or accept that the two differ by floating-point noise, since the graphs are trained separately).
+The result is written at the original image dimensions as an 8-bit grayscale map. On the first run, `tools/convert_weights.py` downloads the published frozen graph and converts it to `weights/msinet_<dataset>_cpu.pth`; that conversion is the only step that needs TensorFlow, which uv pulls into a throw-away environment (declared inline in the script, PEP 723). Afterwards the cached checkpoint is reused; numpy, pillow and the ROCm PyTorch/SDK stack stay installed in `.venv` (~20 GB). Only the `_cpu` graphs are supported: the `_gpu` graphs cannot be executed by an installable TensorFlow here, so they could never be verified. `main.py` defaults to `device: "gpu"` in `config.py`, so its `test` phase uses the `_gpu` graph — for a like-for-like comparison with `predict.py`, set `device` to `"cpu"` there (or accept that the two differ by floating-point noise, since the graphs are trained separately).
 
 The conversion verifies itself: it runs the original frozen graph and the PyTorch module on the same inputs, checks the hand-written preprocessing against TensorFlow's own kernels (resize, pad, crop, and the whole pipeline end to end), and refuses to write the checkpoint if any of it disagrees. To re-run that proof at any time:
 
@@ -77,15 +77,16 @@ The original TensorFlow 1.13 training code (`main.py`, `model.py`, `data.py`, `l
 
 ### Faster on CPU
 
-`predict.py` runs eager fp32 by default, unchanged. Two flags speed it up, both off by default, and both were measured on 40 MIT1003 stimuli against the fp32 map and against MIT1003 ground truth rather than assumed.
+`predict.py` runs eager fp32 by default, unchanged. Two flags speed it up, both off by default. The inductor/threads rows were measured under **torch 2.15.0+cpu with oneDNN** (40 MIT1003 stimuli); the project now pins **torch 2.16.0+rocm10.2**, so those two rows are recorded measurements from the CPU pin, not a fresh 2.16 CPU benchmark. The `aot_eager` row is the current fallback measured on torch 2.16.
 
-| lever | per image | paired fp32 baseline | speedup | max\|Δ\| vs fp32 | metric deltas (CC, SIM, AUC-Judd, NSS) |
+| lever | per image / batch | paired fp32 baseline | speedup | max\|Δ\| vs fp32 | metric deltas (CC, SIM, AUC-Judd, NSS) |
 | --- | ---: | ---: | ---: | ---: | --- |
 | `--compile inductor` (`torch.compile`, oneDNN kernels) | 186.9 ms | 310.9 ms | **1.66×** | 1 gray level | 0.0000 |
 | `--threads 8` (torch's default here is 16) | 297.9 ms | 370.2 ms | **1.24×** | 1 gray level | 0.0000 |
-| automatic fallback, `torch.jit.trace` + `freeze` | 324.0 ms | 348.0 ms | 1.07× | 0 (bit-identical) | 0.0000 |
+| automatic fallback, `torch.compile(backend=aot_eager)` | 0.461 s/batch | 0.470 s/batch | ~1.02× (CPU probe) | 0 (bit-identical) | 0.0000 |
 
-- Machine: AMD Ryzen 9 5950X (Zen 3, no AVX-512, no AMX), torch 2.15.0+cpu with oneDNN, 40 MIT1003 stimuli. Every lever is measured against a baseline taken in the **same process, interleaved per image**, and the three control runs (baseline against itself) come out at 0.990×, 0.990× and 0.999×: milliseconds are therefore only comparable within a row, and a lever under ~1.01× is inside the noise band and is not claimed as a speedup. The protocol and the raw JSON are in the saliency-bench `benchmark/probe/` checkout, `RESULTS.md`.
+- Inductor/threads machine: AMD Ryzen 9 5950X (Zen 3, no AVX-512, no AMX), torch 2.15.0+cpu with oneDNN, 40 MIT1003 stimuli. Every lever is measured against a baseline taken in the **same process, interleaved per image**, and the three control runs (baseline against itself) come out at 0.990×, 0.990× and 0.999×: milliseconds are therefore only comparable within a row, and a lever under ~1.01× is inside the noise band and is not claimed as a speedup. The protocol and the raw JSON are in the saliency-bench `benchmark/probe/` checkout, `RESULTS.md`.
+- `torch.jit.trace` + `freeze` measured 1.07× (324.0 ms vs 348.0 ms, bit-identical) under torch 2.15, but torch 2.16 removed both APIs (`hasattr(torch.jit, "trace")` is False); `predict.py` now gates that candidate on the API and uses `aot_eager` as the compiler-free fallback. On the torch 2.16 CPU probe, `aot_eager` was bit-identical to eager (0.461 s vs 0.470 s on the second call, 3.01 s first call for compilation at 240×320, batch 1).
 - `--compile` builds its kernels on the first image. Measured at the command line, one image costs **1.41 s** eager, **10.21 s** with a cold inductor cache and **3.61 s** with a warm one. On a folder it is the per-image cost that counts, and a 1003-stimulus run of the same pipeline in one process took **365 s eager against 178 s compiled (2.05×)**; the interleaved 40-image protocol gives a more conservative 1.66×, always against a baseline taken beside it (both agree on the compiled side, 187 ms vs 178 ms per image). At those rates (186 ms saved per image) the break-even is ~12 images on a warm cache and ~47 on a cold build, so leave it off for one image, on for a folder, and point `TORCHINDUCTOR_CACHE_DIR` somewhere persistent if you run it repeatedly.
 - 8 intra-op threads beat 16 for this model (298 ms vs 370 ms per image) and they still do with `--compile` on, but only by 1.04× (174 ms vs 181 ms, 200 stimuli, measured twice); 32 loses everywhere (0.63×). TranSalNet, the sibling repository, is the other way round: 16 is right there. With `--threads` absent, torch's own default is left untouched.
 - `channels_last` (0.98×), bf16 (111× slower without AVX512-BF16), int8 static (cannot be built: `_maxpool_same` calls `torch.finfo` on an fx Proxy) and dynamic (1.00×, a no-op here), and IPEX (no wheel for this torch, AVX-512/AMX only) were measured too and are not shipped; `RESULTS.md` carries the number that rejected each.
@@ -97,8 +98,7 @@ On NixOS, inductor needs a wrapped C++ compiler and the `openssl` CLI (it hashes
 nix shell nixpkgs#gcc nixpkgs#openssl -c uv run predict.py INPUT_IMAGE OUTPUT_IMAGE --compile inductor
 ```
 
-Without them, `--compile inductor` prints what failed and why, and the NixOS command, then continues
-with `torch.jit.trace` + `freeze` (the 1.07× lever above) instead of failing.
+Without them, `--compile inductor` prints what failed and why and the NixOS command, then falls back to `torch.compile(backend="aot_eager")` (compiler-free, bit-identical to eager), then to `torch.jit.trace` + `freeze` only when that API exists (torch < 2.16), then to eager fp32 instead of failing.
 
 ## Fine-tune on UEyes (3 s window)
 
@@ -118,14 +118,39 @@ uv run fetch_ueyes.py summary
 target is `heatmaps_3s` and NSS uses the binary `fixmaps_3s`. Evaluation uses the metric
 definitions of the sibling `benchmark/metrics.py`, replicated in `metrics_ui.py` so this repository
 stays self-contained and pinned by `tests/test_metrics_ui.py`. The published foveacast numbers use
-the model-grid convention (ground truth resized to 240x320); `eval_ui.py` reports both conventions:
+the model-grid convention (ground truth resized to 240x320) as the adopted headline, with the native
+convention as a second column; `eval_ui.py` reports both and derives the val split seed/val_fraction
+from the checkpoint metadata (failing loudly on non-finite per-image metrics):
 
 ```
 uv run eval_ui.py --weights weights/msinet_salicon_cpu.pth --split test --convention both
 uv run train_ui.py --weights weights/msinet_salicon_cpu.pth --device cuda --out-dir results/ueyes-3s
 ```
 
-A smoke run: `uv run train_ui.py --epochs 2 --batch-size 4 --limit-train 100 --limit-val 25`.
+Two-GPU data-parallel training uses the same global batch (8 => 4 samples per rank; the train split is
+sharded by `DistributedSampler`, validation stays the full 188-image val set on rank 0, and rank 0 owns
+checkpoints, `history.json` and logging). On this host RCCL P2P between the two RX 7900 XT (separate PCIe
+roots) hung the GPUs; `train_ui.py` therefore sets `NCCL_P2P_DISABLE=1` by default for the nccl backend
+(override via env if desired), see `research/ui-finetune-phase2.md`:
+
+```
+uv run torchrun --standalone --nproc_per_node=2 train_ui.py \
+  --weights weights/msinet_salicon_cpu.pth --device cuda --batch-size 8 --out-dir results/ueyes-3s
+```
+
+`train_ui.py` writes checkpoints and `history.json` atomically, records the baseline val CC before epoch 1
+and only overwrites `best.pth` on an improvement over it (`best_epoch=0` means the baseline stayed best),
+logs `lr` (used for that epoch) and `lr_next`, and names the validation loss `val_kld_loss`
+(`losses_torch.kld_loss`, eps 1e-7) to distinguish it from the acceptance-gate KLD (`metrics_ui.kld`,
+eps 1e-9). Resume from a `last.pth` (optimizer, scheduler, epoch, RNG state restored):
+
+```
+uv run train_ui.py --weights weights/msinet_salicon_cpu.pth --device cuda \
+  --out-dir results/ueyes-3s --resume results/ueyes-3s/last.pth
+```
+
+Smoke runs: single GPU `uv run train_ui.py --epochs 2 --batch-size 4 --limit-train 100 --limit-val 25`;
+two GPUs `uv run torchrun --standalone --nproc_per_node=2 train_ui.py --device cuda --epochs 2 --batch-size 8 --limit-train 100 --limit-val 25`.
 
 ## Hub Version
 

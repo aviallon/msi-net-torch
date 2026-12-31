@@ -86,3 +86,45 @@ prototype (39.9 s steady epoch) puts a full 1,872-image epoch at ~8–10 min
   from ruff; mypy checked the torch code).
 - Mutation check: dropping `torch.log` from the KLD made the two KLD tests
   fail (then restored).
+
+## 6. Review follow-ups (2026-12-31)
+
+Fixed after the phase-1 reviews (`review-phase1.md`, `review-phase1-glm.md`,
+`review-phase1-mimo.md`; full detail in `research/ui-finetune-phase2.md` §1):
+
+- Non-finite per-image metrics are counted (`n_invalid`) and fail loud in
+  `eval_ui.py:101-152`; categories no longer propagate NaN.
+- `eval_ui.py:155-240` derives the val split seed and `val_fraction` from the
+  checkpoint metadata (rejects conflicting flags, records split seed/fraction/hash);
+  `train_ui.py:424-433` records both in checkpoint meta.
+- `losses_torch.py:49-58` returns NaN on all-invalid `cc_mean`; `train_ui.py:153-174`
+  and `:482-485` fail loud on non-finite validation predictions/CC/KLD and val metrics.
+- Baseline val CC is measured before epoch 1 and initialises `best_val_cc`
+  (`train_ui.py:408-412`, `:514-519`); baseline is in `history.json`; `best.pth` is only
+  written on a real improvement.
+- `train_ui.py:65,79,184,210,286-365,521-542,577`: atomic checkpoint/history writes and
+  `--resume` restoring optimizer/scheduler/epoch/counters/RNG/shuffle state.
+- `train_ui.py:335`: ReduceLROnPlateau uses `threshold_mode="abs"`, `threshold=1e-4`.
+- `predict.py:219-248` accepts `ueyes` with dims from checkpoint meta;
+  `predict.py:111` fixes the 1-px `squeeze`; `predict.py:300-342` gates `torch.jit.trace`
+  and falls back to `torch.compile(backend="aot_eager")`.
+- `pyproject.toml:19-90,53,58` restores `explicit = true` on both uv indexes and anchors
+  the transitive ROCm SDK packages to the AMD index in `uv.lock` (keeping
+  `rocm[libraries,device-gfx1100]==10.2.0`); `uv lock --check` and `uv sync --frozen` pass.
+- `fetch_ueyes.py:185-198` drops the dead `UEYES_ROOT` setdefault.
+- README (`:60-68`, `:80-101`, `:125-151`) updated for the ROCm venv/torch pin, aot_eager
+  fallback, model_grid headline, `--resume` and torchrun DDP; plan §7.4 updated
+  (`research/msinet-ui-finetune-plan.md:131-137`).
+- mimo review: `lr` logged is the rate used for that epoch (`train_ui.py:446,497-498`);
+  validation loss renamed `val_kld_loss` with its convention recorded (`:390,431,501`);
+  duplicate file stems rejected (`data_ui.py:74-86`); all-zero GT heatmap rejected
+  (`data_ui.py:236-239`).
+- New DDP support in `train_ui.py` (global batch 8 = 4/rank, DistributedSampler on train,
+  full val on rank 0, rank-0 checkpoints/history/logging) and tests; two silent-failure
+  mutation proofs recorded in phase 2 §1. The 2-GPU GPU smoke is **not** proven because
+  of the DDP GPU hang incident documented in `research/ui-finetune-phase2.md` §3; the CPU
+  2-rank torchrun smoke is the only proven distributed run.
+
+Deferred: committed ruff/mypy hooks, seeded limit-train/limit-val slicing, avoiding the
+double image decode in `eval_ui.py`, checkpoint sha256 provenance, and the 2-GPU GPU
+smoke/timing proof (blocked by the GPU hang incident).

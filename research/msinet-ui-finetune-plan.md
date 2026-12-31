@@ -92,7 +92,7 @@ convert an ONNX graph, but re-quantising is a later track), TranSalNet fine-tune
 | 2 | Zero-shot eval of `msinet_salicon_cpu.pth` on the 108 test images | CC/KLD/NSS within noise of 0.49 / 1.17 / 1.58 → preprocessing and eval are right |
 | 3 | Build loader + loss + loop + tests | unit tests green; a 2-epoch 100-image run completes and val CC moves |
 | 4 | Prototype timing run: 100 train images, batch 4, 2 epochs | wall-clock per epoch measured on this machine → decide CPU vs GPU for the full run |
-| 5 | Full 3 s fine-tune: 1,684 / 188 / 108, 30 epochs max | best val CC checkpoint; test CC ≥ 0.70, KLD ≤ 0.66, NSS ≥ 2.29 |
+| 5 | Full 3 s fine-tune: 1,684 / 188 / 108, 30 epochs max | best val CC checkpoint; test (`model_grid` convention) CC ≥ 0.70, KLD ≤ 0.66, NSS ≥ 2.29 |
 | 6 | Evaluation report in `saliency/research/` | table: zero-shot vs fine-tuned, per category, with paired bootstrap CI (reuse `benchmark/stats.py`) |
 | 7 | Optional second pass (only after 6) | input resolution 360×480 (or per-category box), UMSI++ loss schedule, 1 s / 7 s windows, Mobile UI Saliency cross-dataset check |
 
@@ -128,8 +128,12 @@ clock of one prototype epoch on this machine before any long run.
 1. Dataset: **UEyes only** (CC BY 4.0, 12.9 GB, 3 s maps).
 2. Target window: **3 s only** (matches the precedent and its baseline numbers).
 3. Compute: **ROCm uv venv on rocm10.2** (official torch ROCm wheel index).
-4. Evaluation convention: settled by the zero-shot gate (step 2): native-resolution
-   metrics as the headline, the 240×320 variant as a second column for comparability
-   with published numbers.
+4. Evaluation convention: settled by the zero-shot gate (step 2): **model_grid**
+   (ground truth resized/padded to 240×320, prediction kept at model resolution) is the
+   adopted headline convention — it reproduces the published numbers (zero-shot test
+   CC 0.4912 vs 0.4934, NSS 1.5650 vs 1.5776, KLD 1.1966 vs 1.1682) while the
+   native-resolution convention is off by ~0.5 on NSS; native metrics are reported as
+   the second column. The acceptance gate (step 5) is defined under `model_grid`:
+   test CC ≥ 0.70, KLD ≤ 0.66, NSS ≥ 2.29.
 5. Implementation: **launched** — a worker in its own worktree
    (`saliency.worktrees/ui-finetune`).
