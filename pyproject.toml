@@ -3,17 +3,49 @@ name = "msinet"
 version = "0.1.0"
 description = "MSI-Net saliency model (PyTorch inference port of the original TF1 code)"
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
-dependencies = ["numpy", "pillow", "torch"]
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy",
+    "pillow",
+    "torch==2.16.0",
+    "rocm[libraries,device-gfx1100]==10.2.0",
+]
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff"]
 
 [[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm10.2"
+
+[[tool.uv.index]]
+name = "rocm-amd"
+url = "https://stable.repo.amd.com/rocm/core/whl-next/"
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cpu" }]
+torch = [{ index = "pytorch-rocm" }]
+triton-rocm = [{ index = "pytorch-rocm" }]
+rocm = [{ index = "rocm-amd" }]
 
 [tool.uv]
 # Inference scripts only: nothing to build or install from this repository.
 package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+# The original TensorFlow 1.13 training stack is frozen and kept unchanged.
+exclude = ["main.py", "model.py", "data.py", "loss.py", "utils.py", "download.py", "config.py", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true
+check_untyped_defs = true
+ignore_missing_imports = true

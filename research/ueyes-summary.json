@@ -1,0 +1,70 @@
+{
+  "dataset_dir": "/home/aviallon/.local/share/saliency-ueyes/UEyes_dataset",
+  "top_level": [
+    "README.md",
+    "eyetracker_logs",
+    "image_types.csv",
+    "images",
+    "saliency_maps",
+    "scanpaths"
+  ],
+  "file_counts": {
+    "README.md": 1,
+    "eyetracker_logs": 558,
+    "image_types.csv": 1,
+    "images": 1980,
+    "saliency_maps": 17820,
+    "scanpaths": 57267
+  },
+  "metadata_csv": {
+    "path": "/home/aviallon/.local/share/saliency-ueyes/UEyes_dataset/image_types.csv",
+    "delimiter": ";",
+    "columns": [
+      "Image Name",
+      "Category",
+      "Block",
+      "Train/Test"
+    ],
+    "rows": 1980,
+    "filename_column": "Image Name",
+    "split_column": "Train/Test",
+    "category_column": "Category",
+    "counts": {
+      "by_split": {
+        "Train": 1872,
+        "Test": 108
+      },
+      "by_split_category": {
+        "Train/desktop": 468,
+        "Train/mobile": 468,
+        "Train/poster": 468,
+        "Train/web": 468,
+        "Test/desktop": 27,
+        "Test/mobile": 27,
+        "Test/poster": 27,
+        "Test/web": 27
+      }
+    },
+    "first_rows": [
+      {
+        "Image Name": "2021b7.png",
+        "Category": "desktop",
+        "Block": "0",
+        "Train/Test": "Train"
+      },
+      {
+        "Image Name": "460bf9.png",
+        "Category": "desktop",
+        "Block": "0",
+        "Train/Test": "Train"
+      },
+      {
+        "Image Name": "d99b18.png",
+        "Category": "desktop",
+        "Block": "0",
+        "Train/Test": "Train"
+      }
+    ]
+  },
+  "sample_image_path": "/home/aviallon/.local/share/saliency-ueyes/UEyes_dataset/images/00398c.jpg"
+}

@@ -138,7 +138,7 @@ class MSINet(nn.Module):
         l18 = self._maxpool_same(l17)
 
         features = torch.cat((l10, l14, l18), dim=1)
-        size = features.shape[-2:]
+        size = (int(features.shape[-2]), int(features.shape[-1]))
 
         branch1 = F.relu(self.aspp_conv1_1(features))
         branch2 = F.relu(self.aspp_conv1_2(features))

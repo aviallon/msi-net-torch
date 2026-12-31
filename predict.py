@@ -21,6 +21,7 @@ import sys
 import warnings
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
@@ -117,9 +118,10 @@ def pad_image(image: np.ndarray, target_size: tuple[int, int], value: float) -> 
     pad_horizontal = (target_size[1] - width) / 2.0
     pad_top, pad_bottom = int(np.floor(pad_vertical)), int(np.ceil(pad_vertical))
     pad_left, pad_right = int(np.floor(pad_horizontal)), int(np.ceil(pad_horizontal))
+    channel_pad = ((0, 0),) * (image.ndim - 2)
     return np.pad(
         image,
-        ((pad_top, pad_bottom), (pad_left, pad_right), (0, 0)),
+        ((pad_top, pad_bottom), (pad_left, pad_right), *channel_pad),
         mode="constant",
         constant_values=value,
     )
@@ -225,7 +227,8 @@ def resolve_dataset(dataset_arg: str | None, meta: dict | None) -> tuple[str, tu
     if f"image_size_{dataset}" not in config.DIMS:
         raise SystemExit(f"unknown dataset {dataset!r}; known: {sorted(config.DIMS)}")
 
-    dims = tuple(config.DIMS[f"image_size_{dataset}"])
+    config_dims = config.DIMS[f"image_size_{dataset}"]
+    dims: tuple[int, int] = (int(config_dims[0]), int(config_dims[1]))
     meta_dims = tuple(meta["dims"]) if meta and meta.get("dims") else None
     if meta_dims is not None and meta_dims != dims:
         raise SystemExit(
@@ -293,14 +296,13 @@ def trace_and_freeze(model: torch.nn.Module, example: torch.Tensor) -> torch.jit
     the graph at another size: that is what makes the fallback sound here, and what
     would make it wrong in a loop over mixed input sizes.
     """
-    with torch.inference_mode():
-        # torch.jit is deprecated in favour of torch.compile in this torch, and this
-        # path exists precisely because torch.compile is unavailable: its warning
-        # would only tell the user to do what they already tried.
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            traced = torch.jit.trace(model, example, strict=False)
-            return torch.jit.freeze(traced.eval())
+    # torch.jit is deprecated in favour of torch.compile in this torch, and this
+    # path exists precisely because torch.compile is unavailable: its warning
+    # would only tell the user to do what they already tried.
+    with torch.inference_mode(), warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        traced = torch.jit.trace(model, example, strict=False)  # type: ignore[attr-defined]
+        return torch.jit.freeze(traced.eval())  # type: ignore[attr-defined]
 
 
 def infer(model: torch.nn.Module, batch: torch.Tensor, compile_mode: str) -> torch.Tensor:
@@ -314,7 +316,9 @@ def infer(model: torch.nn.Module, batch: torch.Tensor, compile_mode: str) -> tor
     if compile_mode == "inductor":
         # Measured on this model: inductor 1.66x with max|Δ| 1 gray level, the traced
         # and frozen graph 1.07x and bit-identical.
-        candidates.append(("torch.compile(backend=inductor)", lambda: torch.compile(model, backend="inductor")))
+        candidates.append(
+            ("torch.compile(backend=inductor)", lambda: cast(torch.nn.Module, torch.compile(model, backend="inductor")))
+        )
         candidates.append(("torch.jit.trace + freeze", lambda: trace_and_freeze(model, batch)))
     candidates.append(("eager fp32", lambda: model))
 

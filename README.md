@@ -100,6 +100,33 @@ nix shell nixpkgs#gcc nixpkgs#openssl -c uv run predict.py INPUT_IMAGE OUTPUT_IM
 Without them, `--compile inductor` prints what failed and why, and the NixOS command, then continues
 with `torch.jit.trace` + `freeze` (the 1.07× lever above) instead of failing.
 
+## Fine-tune on UEyes (3 s window)
+
+UEyes (CHI 2023, CC BY 4.0) comes as a single 12.9 GB archive from Zenodo record 8010312, md5
+`c2d53e6af0a47e1f459416d6839ec2c1`:
+
+```
+mkdir -p ~/.local/share/saliency-ueyes
+curl -L --retry 5 -C - -o ~/.local/share/saliency-ueyes/UEyes_dataset.zip \
+  https://zenodo.org/api/records/8010312/files/UEyes_dataset.zip/content
+uv run fetch_ueyes.py verify
+uv run fetch_ueyes.py unpack
+uv run fetch_ueyes.py summary
+```
+
+`data_ui.py` reuses `predict.py`'s resize+pad (`240x320`, pad 126 for stimuli, 0 for maps); the
+target is `heatmaps_3s` and NSS uses the binary `fixmaps_3s`. Evaluation uses the metric
+definitions of the sibling `benchmark/metrics.py`, replicated in `metrics_ui.py` so this repository
+stays self-contained and pinned by `tests/test_metrics_ui.py`. The published foveacast numbers use
+the model-grid convention (ground truth resized to 240x320); `eval_ui.py` reports both conventions:
+
+```
+uv run eval_ui.py --weights weights/msinet_salicon_cpu.pth --split test --convention both
+uv run train_ui.py --weights weights/msinet_salicon_cpu.pth --device cuda --out-dir results/ueyes-3s
+```
+
+A smoke run: `uv run train_ui.py --epochs 2 --batch-size 4 --limit-train 100 --limit-val 25`.
+
 ## Hub Version
 
 [![](https://img.shields.io/badge/tensorflow-v2.15.0-orange.svg?style=flat-square)](https://www.tensorflow.org/)
