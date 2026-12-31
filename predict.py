@@ -112,6 +112,42 @@ def resize_image(image: np.ndarray, target_size: tuple[int, int], overfull: bool
     return np.clip(out.numpy(), 0.0, 255.0)
 
 
+def stretch_image(image: np.ndarray, target_size: tuple[int, int]) -> np.ndarray:
+    """Anisotropic resize to exactly ``target_size`` (no pad), stretch-control geometry.
+
+    Each axis that shrinks uses the same TF-compatible AREA weight matrix as
+    ``resize_image``; each axis that grows uses bicubic (align_corners=True).  The
+    axes are resampled independently so the source aspect ratio changes, and the
+    same call is made on stimuli and maps so their coordinates stay aligned.
+    """
+    target_height, target_width = int(target_size[0]), int(target_size[1])
+    if target_height <= 0 or target_width <= 0:
+        raise ValueError(f"target_size {target_size} must have positive dimensions")
+    height, width = image.shape[:2]
+
+    if image.ndim == 2:
+        tensor = torch.from_numpy(image).unsqueeze(0).unsqueeze(0)  # 1,1,H,W
+    else:
+        tensor = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0)  # 1,C,H,W
+
+    if target_height <= height:
+        rows = _area_weights(height, target_height, tensor.dtype)
+        tensor = torch.matmul(rows, tensor)
+    else:
+        tensor = F.interpolate(tensor, size=(target_height, width), mode="bicubic", align_corners=True)
+
+    if target_width <= width:
+        cols = _area_weights(width, target_width, tensor.dtype)
+        tensor = torch.matmul(tensor, cols.t())
+    else:
+        tensor = F.interpolate(
+            tensor, size=(tensor.shape[2], target_width), mode="bicubic", align_corners=True
+        )
+
+    out = tensor.squeeze(0).permute(1, 2, 0) if image.ndim == 3 else tensor.squeeze(0).squeeze(0)
+    return np.clip(out.numpy(), 0.0, 255.0)
+
+
 def pad_image(image: np.ndarray, target_size: tuple[int, int], value: float) -> np.ndarray:
     """``data.py::_pad_image``: centre the image, floor before and ceil after."""
     height, width = image.shape[:2]

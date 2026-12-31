@@ -17,7 +17,7 @@ import torch
 from PIL import Image
 from torch.utils.data import Dataset
 
-from predict import pad_image, resize_image
+from predict import pad_image, resize_image, stretch_image
 
 DEFAULT_DATA_ROOT = Path.home() / ".local" / "share" / "saliency-ueyes"
 TARGET_SIZE = (240, 320)
@@ -212,6 +212,20 @@ def preprocess_image(image: np.ndarray, target_size: tuple[int, int] = TARGET_SI
 def preprocess_map(mapping: np.ndarray, target_size: tuple[int, int] = TARGET_SIZE) -> np.ndarray:
     """Same geometric transform as the stimulus, padded with 0."""
     return pad_image(resize_image(mapping, target_size), target_size, PAD_MAP)
+
+
+def preprocess_image_stretch(
+    image: np.ndarray, target_size: tuple[int, int] = TARGET_SIZE
+) -> np.ndarray:
+    """Anisotropic resize to exactly the box (stretch control), no padding."""
+    return stretch_image(image, target_size)
+
+
+def preprocess_map_stretch(
+    mapping: np.ndarray, target_size: tuple[int, int] = TARGET_SIZE
+) -> np.ndarray:
+    """Same anisotropic transform as the stretched stimulus, so coordinates align."""
+    return stretch_image(mapping, target_size)
 
 
 class UEyesDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
